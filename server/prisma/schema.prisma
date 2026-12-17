@@ -1,0 +1,291 @@
+// Data model for the Online Medicine App (SRS section 6.3).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  PHARMACIST
+  ADMIN
+  DELIVERY
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum MedicineCategory {
+  OTC
+  RX
+}
+
+enum TriageLevel {
+  MILD
+  DOCTOR
+  EMERGENCY
+}
+
+enum PrescriptionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PLACED
+  VERIFIED
+  PACKED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMode {
+  UPI
+  CARD
+  NETBANKING
+  COD
+}
+
+// FR-1, NFR-3: only a hash of the OTP is stored, never the code itself.
+model OtpCode {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([phone])
+}
+
+model User {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  role      Role     @default(CUSTOMER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  profiles      Profile[]
+  addresses     Address[]
+  prescriptions Prescription[]
+  orders        Order[]
+  symptomChecks SymptomCheck[]
+  reminders     Reminder[]
+  verifiedRx    Prescription[] @relation("PharmacistVerified")
+}
+
+// FR-2, FR-3: one account holds the account owner's profile plus family members.
+model Profile {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isPrimary          Boolean  @default(false)
+  name               String
+  relation           String?  // e.g. "self", "mother", "son"
+  dateOfBirth        DateTime?
+  gender             Gender?
+  allergies          String[] // salts or substances, lower-case
+  conditions         String[]
+  currentMedicines   String[] // salts, lower-case
+  pregnant           Boolean  @default(false)
+  healthDataConsent  Boolean  @default(false) // NFR-6
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  symptomChecks SymptomCheck[]
+}
+
+// FR-4
+model Address {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label     String   // "Home", "Office"
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  latitude  Float?
+  longitude Float?
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+// FR-13, FR-14, FR-15. Safety fields drive the FR-11 filter.
+model Medicine {
+  id             String           @id @default(cuid())
+  name           String
+  salt           String           // active ingredient(s), lower-case, e.g. "paracetamol"
+  strength       String?          // e.g. "500 mg"
+  form           String?          // tablet, syrup, ...
+  manufacturer   String
+  category       MedicineCategory
+  pricePaise     Int              // price in paise to avoid float money
+  stock          Int              @default(0)
+  uses           String
+  sideEffects    String
+  dosageLabel    String?          // FR-10: dose exactly as printed on the label
+  warnings       String?
+  isGeneric      Boolean          @default(false)
+  // Safety metadata
+  indications    String[]         // symptom keys this OTC medicine is suggested for
+  minAgeYears    Int              @default(0)
+  pregnancySafe  Boolean          @default(false)
+  interactsWith  String[]         // salts that must not be combined with this one
+  active         Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([salt])
+  @@index([name])
+}
+
+// NFR-11: triage knowledge lives in the database and is editable from admin.
+model Symptom {
+  id              String   @id @default(cuid())
+  key             String   @unique // "fever", "chest_pain"
+  name            String
+  aliases         String[] // free-text matches
+  isEmergency     Boolean  @default(false) // e.g. chest pain, heavy bleeding
+  specialty       String   @default("General Physician")
+  // A mild case turns into "see a doctor" past these limits.
+  maxMildDays     Int      @default(3)
+  allowSevere     Boolean  @default(false) // severe intensity still counts as mild?
+  followUps       String[] // question keys to ask, e.g. "fever_temp", "pregnancy"
+  active          Boolean  @default(true)
+  reviewedBy      String?  // NFR-10: doctor who last reviewed this rule
+  reviewedAt      DateTime?
+  updatedAt       DateTime @updatedAt
+}
+
+model SymptomCheck {
+  id        String      @id @default(cuid())
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  profileId String?
+  profile   Profile?    @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  input     Json
+  result    TriageLevel
+  reasons   String[]
+  createdAt DateTime    @default(now())
+}
+
+// FR-19 to FR-22, NFR-12
+model Prescription {
+  id            String             @id @default(cuid())
+  userId        String
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fileKey       String             // object-storage key; file is encrypted at rest (NFR-4)
+  fileMime      String
+  doctorName    String?
+  doctorRegNo   String?
+  issuedOn      DateTime?
+  patientName   String?
+  medicines     String[]           // salts or names the pharmacist confirmed
+  expiresOn     DateTime?
+  status        PrescriptionStatus @default(PENDING)
+  rejectReason  String?
+  pharmacistId  String?
+  pharmacist    User?              @relation("PharmacistVerified", fields: [pharmacistId], references: [id])
+  verifiedAt    DateTime?
+  createdAt     DateTime           @default(now())
+
+  orders Order[]
+}
+
+model Order {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  addressId     String?
+  status        OrderStatus @default(PLACED)
+  paymentMode   PaymentMode
+  subtotalPaise Int
+  discountPaise Int         @default(0)
+  totalPaise    Int
+  couponCode    String?
+  prescriptionId String?
+  prescription  Prescription? @relation(fields: [prescriptionId], references: [id])
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  items  OrderItem[]
+  events OrderEvent[]
+}
+
+model OrderItem {
+  id         String @id @default(cuid())
+  orderId    String
+  order      Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  medicineId String
+  name       String
+  pricePaise Int
+  quantity   Int
+}
+
+model OrderEvent {
+  id        String      @id @default(cuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    OrderStatus
+  actorId   String?
+  note      String?
+  createdAt DateTime    @default(now())
+}
+
+// FR-23 to FR-25
+model Doctor {
+  id          String   @id @default(cuid())
+  name        String
+  specialty   String
+  clinicName  String?
+  address     String
+  latitude    Float
+  longitude   Float
+  phone       String
+  regNo       String
+  verified    Boolean  @default(false) // FR-33
+  // Weekly timings: [{ "day": 1, "open": "09:00", "close": "13:00" }, ...]
+  timings     Json
+  kind        String   @default("doctor") // doctor | clinic | hospital | pharmacy
+  open24h     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
+
+// FR-30, FR-31
+model Reminder {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medicineId  String?
+  label       String
+  times       String[] // "08:00", "20:00"
+  days        Int[]    // 0 = Sunday ... 6 = Saturday
+  dosesLeft   Int?     // for refill alerts
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+// FR-36: every pharmacist and admin action is logged.
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String
+  action    String
+  entity    String
+  entityId  String
+  detail    Json?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+}
