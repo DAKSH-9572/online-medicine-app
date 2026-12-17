@@ -52,6 +52,11 @@ async function main() {
   if ((await prisma.medicine.count()) === 0) {
     await prisma.medicine.createMany({ data: medicines as Prisma.MedicineCreateManyInput[] });
   }
+  await prisma.coupon.upsert({
+    where: { code: "WELCOME10" },
+    update: {},
+    create: { code: "WELCOME10", description: "10% off, up to ₹100, on orders above ₹199", percentOff: 10, maxDiscountPaise: 10000, minOrderPaise: 19900 },
+  });
   // Staff accounts for development. They log in with OTP like everyone else.
   await prisma.user.upsert({ where: { phone: "+919000000001" }, update: { role: "ADMIN" }, create: { phone: "+919000000001", role: "ADMIN" } });
   await prisma.user.upsert({ where: { phone: "+919000000002" }, update: { role: "PHARMACIST" }, create: { phone: "+919000000002", role: "PHARMACIST" } });

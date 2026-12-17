@@ -28,7 +28,17 @@ npm run dev                   # http://localhost:4000
 ```
 
 In development, OTP codes are printed to the server console instead of sent by SMS.
-Seeded staff logins: admin `9000000001`, pharmacist `9000000002`.
+Seeded staff logins: admin `9000000001`, pharmacist `9000000002`. Seeded coupon: `WELCOME10`.
+
+### Payments
+
+Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to use Razorpay. Without them (outside
+production) a development gateway is used: sign a test payment as
+`HMAC_SHA256(gatewayOrderId + "|" + paymentId, DEV_PAYMENT_SECRET)` (default secret
+`dev-payment-secret`) and send it to `/orders/:id/payment/verify`.
+
+Online orders hold their stock for 30 minutes. `POST /admin/orders/release-unpaid` cancels
+unpaid ones and returns the stock; it should run on a schedule (every 10 minutes).
 
 ### Tests
 
@@ -56,7 +66,15 @@ All routes are under `/api/v1`. Send `Authorization: Bearer <token>` where login
 | POST | `/triage/check` | anyone (profile needs login) | FR-5 to FR-12 |
 | GET | `/medicines?q=` | anyone | FR-13 |
 | GET | `/medicines/:id` | anyone | FR-14, FR-15 |
+| GET | `/cart?coupon=` | user | FR-16 |
+| PUT/DELETE | `/cart/items/:medicineId` | user | FR-16 |
+| POST | `/orders` | user | FR-16 to FR-18 |
+| GET | `/orders`, `/orders/:id` | user | FR-26 |
+| POST | `/orders/:id/payment/verify` | user | FR-17 |
+| POST | `/orders/:id/cancel` | user | FR-28 |
 | GET/POST/PATCH/DELETE | `/admin/medicines` | admin | FR-32, NFR-5 |
+| GET/POST/PATCH | `/admin/coupons` | admin | FR-16 |
+| POST | `/admin/orders/release-unpaid` | admin | |
 | GET/POST/PATCH | `/admin/symptoms` | admin | NFR-10, NFR-11 |
 
 ## Progress against the SRS
@@ -67,7 +85,7 @@ All routes are under `/api/v1`. Send `Authorization: Bearer <token>` where login
 - [x] OTC suggestions filtered by allergies, age, pregnancy and current medicines (FR-10 to FR-12)
 - [x] Medicine search, details, cheaper generics (FR-13 to FR-15)
 - [x] Admin medicine and triage-rule management with audit log (FR-32, FR-36, NFR-10)
-- [ ] Cart, coupons, checkout and payments (FR-16, FR-17)
+- [x] Cart, coupons, checkout, Razorpay-style payments, cancel before packing (FR-16, FR-17, FR-18 check, FR-28 cancel)
 - [ ] Prescription upload and pharmacist verification (FR-18 to FR-22, FR-35)
 - [ ] Doctor, hospital and pharmacy finder (FR-23 to FR-25, FR-33)
 - [ ] Orders, delivery tracking, notifications, GST invoices (FR-26 to FR-29)

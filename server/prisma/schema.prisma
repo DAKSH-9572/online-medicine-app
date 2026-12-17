@@ -48,6 +48,14 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PaymentStatus {
+  PENDING   // waiting for an online payment
+  PAID
+  FAILED
+  COD       // cash on delivery, collected later
+  REFUNDED
+}
+
 enum PaymentMode {
   UPI
   CARD
@@ -81,6 +89,7 @@ model User {
   orders        Order[]
   symptomChecks SymptomCheck[]
   reminders     Reminder[]
+  cartItems     CartItem[]
   verifiedRx    Prescription[] @relation("PharmacistVerified")
 }
 
@@ -147,6 +156,8 @@ model Medicine {
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
+  cartItems CartItem[]
+
   @@index([salt])
   @@index([name])
 }
@@ -211,6 +222,12 @@ model Order {
   addressId     String?
   status        OrderStatus @default(PLACED)
   paymentMode   PaymentMode
+  paymentStatus PaymentStatus @default(PENDING)
+  gatewayOrderId   String?  @unique
+  gatewayPaymentId String?
+  paidAt        DateTime?
+  // Delivery address copied at checkout, so later edits do not change the order.
+  shippingAddress Json?
   subtotalPaise Int
   discountPaise Int         @default(0)
   totalPaise    Int
@@ -242,6 +259,37 @@ model OrderEvent {
   actorId   String?
   note      String?
   createdAt DateTime    @default(now())
+}
+
+// FR-16: server-side cart, so it follows the user across web and mobile.
+model CartItem {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medicineId String
+  medicine   Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  quantity   Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, medicineId])
+}
+
+// FR-16
+model Coupon {
+  id               String    @id @default(cuid())
+  code             String    @unique // stored upper-case
+  description      String?
+  percentOff       Int?      // 1-100; either this or flatOffPaise
+  flatOffPaise     Int?
+  maxDiscountPaise Int?      // cap for percentage coupons
+  minOrderPaise    Int       @default(0)
+  validFrom        DateTime?
+  validUntil       DateTime?
+  usageLimit       Int?      // total uses across all users
+  usedCount        Int       @default(0)
+  active           Boolean   @default(true)
+  createdAt        DateTime  @default(now())
 }
 
 // FR-23 to FR-25
